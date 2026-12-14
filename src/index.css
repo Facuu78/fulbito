@@ -1,0 +1,30 @@
+
+:root {
+  /* Colores principales */
+  --color-background: #101C16;
+  --color-surface: #193323;
+  --color-primary: #285438;
+  --color-accent: #70A879;
+
+  /* Textos */
+  --color-text: #F2F5F2;
+  --color-text-secondary: #AAB8AD;
+
+  /* Bordes */
+  --color-border: #304638;
+
+  /* Configuración general */
+  font-family: Arial, sans-serif;
+  color: var(--color-text);
+  background: var(--color-background);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
