@@ -27,7 +27,7 @@ type GoalEvent = {
     assister_id: string | null
 }
 
-function MatchLive() {
+function MatchLive({ isAnnotator }: { isAnnotator: boolean }) {
     const { id } = useParams()
 
     const [teams, setTeams] = useState<Team[]>([])
@@ -125,9 +125,23 @@ function MatchLive() {
     }
 
     function teamName(teamId: string) {
-        return teams.find((team) => team.id === teamId)?.name ?? 'Equipo'
-    }
+            return teams.find((team) => team.id === teamId)?.name ?? 'Equipo'
+        }
 
+        function isEligibleAssister(
+        playerId: string,
+        goalTeamId: string,
+        scorerPlayerId: string
+    ) {
+        if (playerId === scorerPlayerId) return false
+
+        const playerTeamId = assignments.find(
+            (assignment) => assignment.player_id === playerId
+        )?.team_id
+
+        return !playerTeamId || !goalTeamId || playerTeamId === goalTeamId
+    }
+    
     async function addPlayer() {
         const cleanName = newPlayerName.trim()
         if (!cleanName) return
@@ -170,10 +184,12 @@ function MatchLive() {
         setSaving(false)
     }
 
+    
     async function saveGoalEdit(eventId: string) {
         const assignedTeam = assignments.find(
             (assignment) => assignment.player_id === editingScorerId
         )?.team_id
+
         const selectedTeamId = assignedTeam || editingTeamId
 
         if (!editingScorerId || !selectedTeamId) {
@@ -195,15 +211,26 @@ function MatchLive() {
         if (error) {
             setError('No se pudo actualizar el gol.')
         } else {
+            setEvents((currentEvents) =>
+                currentEvents.map((event) =>
+                    event.id === eventId
+                        ? {
+                            ...event,
+                            scorer_id: editingScorerId,
+                            team_id: selectedTeamId,
+                        }
+                        : event
+                )
+            )
+
             setEditingGoalId(null)
             setEditingScorerId('')
             setEditingTeamId('')
-            await loadMatch()
         }
 
         setSaving(false)
     }
-
+    
     async function addGoal(e: React.FormEvent<HTMLFormElement>) {
         e.preventDefault()
 
@@ -212,30 +239,45 @@ function MatchLive() {
             return
         }
 
+        if (assisterId &&
+            !isEligibleAssister(assisterId, effectiveTeamId, scorerId)
+        ) {
+            setError('El asistidor debe pertenecer al mismo equipo que el goleador o no tener equipo asignado.')
+            return
+        }
+
         setSaving(true)
         setError('')
 
-        const { error } = await supabase.from('events').insert({
-            match_id: id,
-            team_id: effectiveTeamId,
-            scorer_id: scorerId,
-            assister_id: assisterId || null,
-        })
+        const { data, error } = await supabase
+            .from('events')
+            .insert({
+                match_id: id,
+                team_id: effectiveTeamId,
+                scorer_id: scorerId,
+                assister_id: assisterId || null,
+            })
+            .select('id, team_id, scorer_id, assister_id')
+            .single()
 
-        if (error) {
+        if (error || !data) {
             setError('No se pudo registrar el gol.')
         } else {
+            setEvents((currentEvents) => [data, ...currentEvents])
             setScorerId('')
             setAssisterId('')
             setTeamId('')
-            await loadMatch()
         }
 
         setSaving(false)
     }
-
+    
     async function deleteGoal(eventId: string) {
+        if (saving) return
         if (!window.confirm('¿Eliminar este gol?')) return
+
+        setSaving(true)
+        setError('')
 
         const { error } = await supabase
             .from('events')
@@ -245,11 +287,28 @@ function MatchLive() {
         if (error) {
             setError('No se pudo eliminar el gol.')
         } else {
-            await loadMatch()
+            setEvents((currentEvents) =>
+                currentEvents.filter((event) => event.id !== eventId)
+            )
         }
-    }
 
+        setSaving(false)
+    }
+    
     async function saveAssistance(eventId: string) {
+        const currentEvent = events.find((event) => event.id === eventId)
+        if (editingAssisterId &&
+            currentEvent &&
+            !isEligibleAssister(
+                editingAssisterId,
+                currentEvent.team_id,
+                currentEvent.scorer_id
+            )
+        ) {
+            setError('El asistidor debe pertenecer al mismo equipo que el goleador o no tener equipo asignado.')
+            return
+        }
+
         setSaving(true)
         setError('')
 
@@ -263,9 +322,19 @@ function MatchLive() {
         if (error) {
             setError('No se pudo actualizar la asistencia.')
         } else {
+            setEvents((currentEvents) =>
+                currentEvents.map((event) =>
+                    event.id === eventId
+                        ? {
+                            ...event,
+                            assister_id: editingAssisterId || null,
+                        }
+                        : event
+                )
+            )
+
             setEditingEventId(null)
             setEditingAssisterId('')
-            await loadMatch()
         }
 
         setSaving(false)
@@ -284,7 +353,7 @@ function MatchLive() {
             <div className="live-header">
                 <span className="live-eyebrow">FULBITO</span>
                 <h1>Durante el partido</h1>
-                <p>Registrá los goles y asistencias del encuentro.</p>
+                <p>Registrá los goles y asistencias del partido.</p>
             </div>
 
             <div className="live-score">
@@ -302,99 +371,29 @@ function MatchLive() {
 
                 <span className="live-score-divider">:</span>
             </div>
-
-            <div className="live-form-card">
-                <div className="live-section-heading">
-                    <div>
-                        <span className="live-eyebrow">CARGA DEL PARTIDO</span>
-                        <h2>Registrar gol</h2>
-                    </div>
-                    <span className="live-ball-icon">⚽</span>
-                </div>
-
-                <form onSubmit={addGoal} className="live-form">
-                    <div className="live-player-step">
-                        <div className="live-player-step-heading">
-                            <label>¿Quién hizo el gol?</label>
-                            <span>Elegí un jugador</span>
+            {isAnnotator && (
+                <div className="live-form-card">
+                    <div className="live-section-heading">
+                        <div>
+                            <span className="live-eyebrow">CARGA DEL PARTIDO</span>
+                            <h2>Registrar gol</h2>
                         </div>
 
-                            {activePlayers.length === 0 ? (
-                            <p className="live-no-players">
-                                No hay jugadores activos para seleccionar.
-                            </p>
-                        ) : (
-                            <div className="live-player-grid" role="group" aria-label="Goleador">
-                                {activePlayers.map((player) => (
-                                    <button
-                                        className={`live-player-choice${scorerId === player.id ? ' is-selected' : ''}`}
-                                        type="button"
-                                        key={player.id}
-                                        aria-pressed={scorerId === player.id}
-                                        onClick={() => {
-                                            setScorerId(player.id)
-                                            setAssisterId((currentAssisterId) =>
-                                                currentAssisterId === player.id ? '' : currentAssisterId
-                                            )
-                                            setTeamId(
-                                                assignments.find(
-                                                    (assignment) => assignment.player_id === player.id
-                                                )?.team_id ?? ''
-                                            )
-                                        }}
-                                    >
-                                        <span className="live-player-avatar" aria-hidden="true">
-                                            {player.name.trim().charAt(0).toLocaleUpperCase()}
-                                        </span>
-                                        <span className="live-player-name">{player.name}</span>
-                                    </button>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="live-player-step">
-                        <div className="live-player-step-heading">
-                            <label>¿Quién dio la asistencia?</label>
-                            <span>
-                                {scorerId
-                                    ? 'Podés dejarlo sin asistencia'
-                                    : 'Elegí la asistencia ahora o después del goleador'}
-                            </span>
-                        </div>
-
-                        <div className="live-player-grid live-assister-grid" role="group" aria-label="Asistencia">
+                        <div className="live-form-header-actions">
                             <button
-                                className={`live-player-choice live-no-assist${assisterId === '' ? ' is-selected' : ''}`}
                                 type="button"
-                                aria-pressed={assisterId === ''}
-                                onClick={() => setAssisterId('')}
+                                className="live-add-player-header"
+                                onClick={() => setShowAddPlayer((current) => !current)}
                             >
-                                <span className="live-player-avatar" aria-hidden="true">—</span>
-                                <span className="live-player-name">Sin asistencia</span>
+                                {showAddPlayer ? 'Cancelar' : '+ Agregar jugador'}
                             </button>
 
-                            {activePlayers
-                                .filter((player) => !scorerId || player.id !== scorerId)
-                                .map((player) => (
-                                    <button
-                                        className={`live-player-choice${assisterId === player.id ? ' is-selected' : ''}`}
-                                        type="button"
-                                        key={player.id}
-                                        aria-pressed={assisterId === player.id}
-                                        onClick={() => setAssisterId(player.id)}
-                                    >
-                                        <span className="live-player-avatar" aria-hidden="true">
-                                            {player.name.trim().charAt(0).toLocaleUpperCase()}
-                                        </span>
-                                        <span className="live-player-name">{player.name}</span>
-                                    </button>
-                                ))}
+                            <span className="live-ball-icon">⚽</span>
                         </div>
                     </div>
 
                     <div className="live-add-player">
-                        {showAddPlayer ? (
+                        {showAddPlayer && (
                             <div className="live-add-player-form">
                                 <label htmlFor="new-live-player">Agregar jugador al partido</label>
                                 <div className="live-add-player-controls">
@@ -429,54 +428,132 @@ function MatchLive() {
                                     </button>
                                 </div>
                             </div>
-                        ) : (
-                            <button
-                                type="button"
-                                className="live-add-player-toggle"
-                                onClick={() => setShowAddPlayer(true)}
-                            >
-                                + Agregar jugador
-                            </button>
                         )}
                     </div>
 
-                    {!assignedTeamId && (
-                        <div className="live-field">
-                            <label htmlFor="team">¿Para qué equipo fue el gol?</label>
+                    <form onSubmit={addGoal} className="live-form">
+                        <div className="live-player-step">
+                            <div className="live-player-step-heading">
+                                <label>¿Quién hizo el gol?</label>
+                                <span>Elegí un jugador</span>
+                            </div>
 
-                            <div className="live-team-choices" role="group" aria-label="Equipo del gol">
-                                {teams.map((team) => (
-                                    <button
-                                        className={`live-team-choice${teamId === team.id ? ' is-selected' : ''}`}
-                                        type="button"
-                                        key={team.id}
-                                        aria-pressed={teamId === team.id}
-                                        onClick={() => setTeamId(team.id)}
-                                    >
-                                        {team.name}
-                                    </button>
-                                ))}
+                                {activePlayers.length === 0 ? (
+                                <p className="live-no-players">
+                                    No hay jugadores activos para seleccionar.
+                                </p>
+                            ) : (
+                                <div className="live-player-grid" role="group" aria-label="Goleador">
+                                    {activePlayers.map((player) => (
+                                        <button
+                                            className={`live-player-choice${scorerId === player.id ? ' is-selected' : ''}`}
+                                            type="button"
+                                            key={player.id}
+                                            aria-pressed={scorerId === player.id}
+                                            onClick={() => {
+                                                setScorerId(player.id)
+                                                setAssisterId((currentAssisterId) =>
+                                                    currentAssisterId === player.id ? '' : currentAssisterId
+                                                )
+                                                setTeamId(
+                                                    assignments.find(
+                                                        (assignment) => assignment.player_id === player.id
+                                                    )?.team_id ?? ''
+                                                )
+                                            }}
+                                        >
+                                            <span className="live-player-avatar" aria-hidden="true">
+                                                {player.name.trim().charAt(0).toLocaleUpperCase()}
+                                            </span>
+                                            <span className="live-player-name">{player.name}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="live-player-step">
+                            <div className="live-player-step-heading">
+                                <label>¿Quién dio la asistencia?</label>
+                                <span>
+                                    {scorerId
+                                        ? 'Podés dejarlo sin asistencia'
+                                        : 'Elegí la asistencia ahora o después del goleador'}
+                                </span>
+                            </div>
+
+                            <div className="live-player-grid live-assister-grid" role="group" aria-label="Asistencia">
+                                <button
+                                    className={`live-player-choice live-no-assist${assisterId === '' ? ' is-selected' : ''}`}
+                                    type="button"
+                                    aria-pressed={assisterId === ''}
+                                    onClick={() => setAssisterId('')}
+                                >
+                                    <span className="live-player-avatar" aria-hidden="true">—</span>
+                                    <span className="live-player-name">Sin asistencia</span>
+                                </button>
+
+                                {activePlayers
+                                    .filter((player) =>
+                                        isEligibleAssister(player.id, effectiveTeamId, scorerId)
+                                    )
+                                    .map((player) => (
+                                        <button
+                                            className={`live-player-choice${assisterId === player.id ? ' is-selected' : ''}`}
+                                            type="button"
+                                            key={player.id}
+                                            aria-pressed={assisterId === player.id}
+                                            onClick={() => setAssisterId(player.id)}
+                                        >
+                                            <span className="live-player-avatar" aria-hidden="true">
+                                                {player.name.trim().charAt(0).toLocaleUpperCase()}
+                                            </span>
+                                            <span className="live-player-name">{player.name}</span>
+                                        </button>
+                                    ))}
                             </div>
                         </div>
-                    )}
 
-                    {assignedTeamId && (
-                        <div className="live-detected-team">
-                            <span>Gol para</span>
-                            <strong>{teamName(assignedTeamId)}</strong>
-                            <span>✓</span>
-                        </div>
-                    )}
+                        
 
-                    <button
-                        type="submit"
-                        className="live-submit"
-                        disabled={saving}
-                    >
-                        {saving ? 'Guardando...' : '⚽ Registrar gol'}
-                    </button>
-                </form>
-            </div>
+                        {!assignedTeamId && (
+                            <div className="live-field">
+                                <label htmlFor="team">¿Para qué equipo fue el gol?</label>
+
+                                <div className="live-team-choices" role="group" aria-label="Equipo del gol">
+                                    {teams.map((team) => (
+                                        <button
+                                            className={`live-team-choice${teamId === team.id ? ' is-selected' : ''}`}
+                                            type="button"
+                                            key={team.id}
+                                            aria-pressed={teamId === team.id}
+                                            onClick={() => setTeamId(team.id)}
+                                        >
+                                            {team.name}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {assignedTeamId && (
+                            <div className="live-detected-team">
+                                <span>Gol para</span>
+                                <strong>{teamName(assignedTeamId)}</strong>
+                                <span>✓</span>
+                            </div>
+                        )}
+
+                        <button
+                            type="submit"
+                            className="live-submit"
+                            disabled={saving}
+                        >
+                            {saving ? 'Guardando...' : '⚽ Registrar gol'}
+                        </button>
+                    </form>
+                </div>
+            )}  
 
             {error && (
                 <div className="live-error">
@@ -514,17 +591,19 @@ function MatchLive() {
                                         <span>{teamName(event.team_id)}</span>
                                     </div>
 
-                                    <button
-                                        type="button"
-                                        className="live-delete-button"
-                                        onClick={() => deleteGoal(event.id)}
-                                        title="Eliminar gol"
-                                    >
-                                        ×
-                                    </button>
+                                    {isAnnotator && (
+                                        <button
+                                            type="button"
+                                            className="live-delete-button"
+                                            onClick={() => deleteGoal(event.id)}
+                                            title="Eliminar gol"
+                                        >
+                                            ×
+                                        </button>
+                                    )}
                                 </div>
 
-                                {editingGoalId === event.id ? (
+                                {isAnnotator && (editingGoalId === event.id ? (
                                     <div className="live-edit-goal">
                                         <strong>Editar goleador</strong>
                                         <div className="live-player-grid" role="group" aria-label="Elegir nuevo goleador">
@@ -598,30 +677,49 @@ function MatchLive() {
                                     >
                                         Editar goleador
                                     </button>
-                                )}
+                                ))}
+                                
 
-                                {editingEventId === event.id ? (
+                                <div className="live-event-assistance">
+                                    <span
+                                        className={`live-event-assistance-label${event.assister_id ? ' has-assistance' : ' no-assistance'}`}
+                                    >
+                                        ↳ Asistencia: <strong>{playerName(event.assister_id)}</strong>
+                                    </span>
+
+                                    {isAnnotator && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setEditingEventId(event.id)
+                                                setEditingAssisterId(event.assister_id || '')
+                                            }}
+                                        >
+                                            Editar asistencia
+                                        </button>
+                                    )}
+                                </div>
+
+                                {isAnnotator && editingEventId === event.id && (
                                     <div className="live-edit-assistance">
                                         <label>Asistencia</label>
 
                                         <select
                                             value={editingAssisterId}
-                                            onChange={(e) =>
-                                                setEditingAssisterId(e.target.value)
-                                            }
+                                            onChange={(e) => setEditingAssisterId(e.target.value)}
                                         >
                                             <option value="">Sin asistencia</option>
 
                                             {players
-                                                .filter(
-                                                    (player) =>
-                                                        player.id !== event.scorer_id
+                                                .filter((player) =>
+                                                    isEligibleAssister(
+                                                        player.id,
+                                                        event.team_id,
+                                                        event.scorer_id
+                                                    )
                                                 )
                                                 .map((player) => (
-                                                    <option
-                                                        key={player.id}
-                                                        value={player.id}
-                                                    >
+                                                    <option key={player.id} value={player.id}>
                                                         {player.name}
                                                     </option>
                                                 ))}
@@ -644,26 +742,6 @@ function MatchLive() {
                                                 Cancelar
                                             </button>
                                         </div>
-                                    </div>
-                                ) : (
-                                    <div className="live-event-assistance">
-                                        <span>
-                                            Asistencia: <strong>
-                                                {playerName(event.assister_id)}
-                                            </strong>
-                                        </span>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setEditingEventId(event.id)
-                                                setEditingAssisterId(
-                                                    event.assister_id || ''
-                                                )
-                                            }}
-                                        >
-                                            Editar asistencia
-                                        </button>
                                     </div>
                                 )}
                             </article>

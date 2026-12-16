@@ -47,27 +47,37 @@ function App() {
 
   return (
     <div className="app">
-      <Header />
+      <Header isAnnotator={Boolean(session)} />
       <main className="home">
         <Routes>
           <Route path="/" element={<Home isAnnotator={Boolean(session)} />} />
-          <Route path="/partidos" element={<Matches />} />
-          <Route path="/jugadores" element={<Players />} />
+          <Route
+            path="/partidos"
+            element={<Matches isAnnotator={Boolean(session)} />}
+          />
+          <Route
+            path="/jugadores"
+            element={<Players isAnnotator={Boolean(session)} />}
+          />
           <Route path="/estadisticas" element={<Statistics />} />
-
           <Route
             path="/login"
-            element={session ? <Navigate to="/anotador" /> : <Login />}
+            element={session ? <Navigate to="/" replace /> : <Login />}
           />
-
           <Route
             path="/anotador"
             element={
               session ? <AnnotatorPanel /> : <Navigate to="/login" replace />
             }
           />
-          <Route path="/partidos/:id" element={<MatchDetail />} />
-          <Route path="/partidos/:id/durante" element={<MatchLive />} />
+          <Route
+            path="/partidos/:id"
+            element={<MatchDetail isAnnotator={Boolean(session)} />}
+          />
+          <Route
+            path="/partidos/:id/durante"
+            element={<MatchLive isAnnotator={Boolean(session)} />}
+          />
         </Routes>
       </main>
     </div>
@@ -75,9 +85,52 @@ function App() {
 }
 
 function Home({ isAnnotator }: { isAnnotator: boolean }) {
+    const navigate = useNavigate()
+    const [creatingQuickMatch, setCreatingQuickMatch] = useState(false)
     const [matches, setMatches] = useState<MatchSummary[]>([])
     const [loadingMatches, setLoadingMatches] = useState(true)
     const [matchesError, setMatchesError] = useState('')
+
+    async function createQuickMatch() {
+        if (creatingQuickMatch) return
+
+        setCreatingQuickMatch(true)
+
+        const today = new Date()
+        const playedAt = [
+            today.getFullYear(),
+            String(today.getMonth() + 1).padStart(2, '0'),
+            String(today.getDate()).padStart(2, '0'),
+        ].join('-')
+
+        const { data: match, error: matchError } = await supabase
+            .from('matches')
+            .insert({ played_at: playedAt, status: 'in_progress' })
+            .select('id')
+            .single()
+
+        if (matchError || !match) {
+            window.alert('No se pudo crear el partido. Revisá que hayas iniciado sesión.')
+            setCreatingQuickMatch(false)
+            return
+        }
+
+        const { error: teamsError } = await supabase
+            .from('teams')
+            .insert([
+                { match_id: match.id, name: 'Local' },
+                { match_id: match.id, name: 'Visitante' },
+            ])
+
+        if (teamsError) {
+            await supabase.from('matches').delete().eq('id', match.id)
+            window.alert('No se pudieron crear los equipos del partido.')
+            setCreatingQuickMatch(false)
+            return
+        }
+
+        navigate(`/partidos/${match.id}/durante`)
+    }
 
     useEffect(() => {
         let isCurrent = true
@@ -161,30 +214,37 @@ function Home({ isAnnotator }: { isAnnotator: boolean }) {
         }
     }, [])
 
-    const statusLabels = {
-        scheduled: 'Programado',
-        in_progress: 'En juego',
-        finished: 'Finalizado',
+    function getMatchStatus(match: MatchSummary) {
+        if (match.status === 'in_progress') return 'En juego'
+        if (match.status === 'finished' || match.played_at < new Date().toLocaleDateString('en-CA')) {
+            return 'Jugado'
+        }
+        return 'Programado'
+    }
+
+    function getMatchStatusClass(match: MatchSummary) {
+        return getMatchStatus(match) === 'Jugado' ? 'finished' : match.status
     }
 
     return (
         <div className="home-page">
             <section className="home-welcome">
                 <h1>Fulbito</h1>
-                <div className="home-welcome-actions">
-                    <Link className="home-primary-link" to="/partidos">
-                        Ver partidos
-                    </Link>
-                    {isAnnotator ? (
-                        <Link className="home-secondary-link" to="/anotador">
-                            Panel de anotador
+                {isAnnotator && (
+                    <div className="home-welcome-actions">
+                        <Link className="home-primary-link" to="/partidos">
+                            + Cargar partido nuevo
                         </Link>
-                    ) : (
-                        <Link className="home-secondary-link" to="/login">
-                            Acceso de anotador
-                        </Link>
-                    )}
-                </div>
+                        <button
+                            type="button"
+                            className="home-secondary-link home-quick-match-button"
+                            onClick={createQuickMatch}
+                            disabled={creatingQuickMatch}
+                        >
+                            {creatingQuickMatch ? 'Creando partido...' : '⚡ Partido sin preparación'}
+                        </button>
+                    </div>
+                )}
             </section>
 
             <nav className="home-shortcuts" aria-label="Secciones de Fulbito">
@@ -195,12 +255,12 @@ function Home({ isAnnotator }: { isAnnotator: boolean }) {
                 </Link>
                 <Link className="home-shortcut" to="/jugadores">
                     <span className="home-shortcut-icon" aria-hidden="true">♟</span>
-                    <span><strong>Jugadores</strong><small>Conocé a los que juegan</small></span>
+                    <span><strong>Jugadores</strong><small>Los players</small></span>
                     <span className="home-shortcut-arrow" aria-hidden="true">→</span>
                 </Link>
                 <Link className="home-shortcut" to="/estadisticas">
                     <span className="home-shortcut-icon" aria-hidden="true">▥</span>
-                    <span><strong>Estadísticas</strong><small>Números de los partidos</small></span>
+                    <span><strong>Estadísticas</strong><small>Datos, no opiniones</small></span>
                     <span className="home-shortcut-arrow" aria-hidden="true">→</span>
                 </Link>
             </nav>
@@ -208,7 +268,7 @@ function Home({ isAnnotator }: { isAnnotator: boolean }) {
             <section className="home-recent">
                 <div className="home-section-heading">
                     <div>
-                        <span className="home-eyebrow">LO QUE VIENE QUEDANDO</span>
+                        <span className="home-eyebrow">COPA GESTIÓN-HEREDERO 🏆</span>
                         <h2>Últimos partidos</h2>
                     </div>
                     <Link to="/partidos">Ver todos <span aria-hidden="true">→</span></Link>
@@ -239,8 +299,8 @@ function Home({ isAnnotator }: { isAnnotator: boolean }) {
                                                 { day: 'numeric', month: 'short', year: 'numeric' }
                                             )}
                                         </time>
-                                        <span className={`home-match-status status-${match.status}`}>
-                                            {statusLabels[match.status]}
+                                        <span className={`home-match-status status-${getMatchStatusClass(match)}`}>
+                                            {getMatchStatus(match)}
                                         </span>
                                     </div>
                                     {homeTeam && awayTeam ? (

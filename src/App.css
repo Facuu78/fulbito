@@ -223,17 +223,21 @@
 }
 
 .login-button {
-  background: var(--color-primary);
-  color: var(--color-text);
-  padding: 10px 18px;
-  border-radius: 9px;
-  text-decoration: none;
-  font-weight: 600;
+    background: var(--color-primary);
+    color: var(--color-text);
+    padding: 10px 18px;
+    border-radius: 9px;
+    text-decoration: none;
+    font: inherit;
+    font-weight: 600;
+    border: none;
+    cursor: pointer;
+    appearance: none;
 }
 
 .login-button:hover {
-  background: var(--color-accent);
-  color: #101C16;
+    background: var(--color-accent);
+    color: #101C16;
 }
 
 .home-page {
@@ -589,4 +593,18 @@
   .live-score strong {
     font-size: 2.8rem;
   }
+}
+
+
+/* Acciones de la pantalla principal */
+.home-quick-match-button {
+    appearance: none;
+    background: transparent;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.home-quick-match-button:disabled {
+    opacity: 0.65;
+    cursor: wait;
 }

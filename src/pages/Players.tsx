@@ -1,153 +1,265 @@
 
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import './Players.css'
 
 type Player = {
-  id: string
-  name: string
-  is_active: boolean
+    id: string
+    name: string
+    is_active: boolean
 }
 
-function Players() {
-  const [players, setPlayers] = useState<Player[]>([])
-  const [name, setName] = useState('')
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+function Players({ isAnnotator }: { isAnnotator: boolean }) {
+    const [players, setPlayers] = useState<Player[]>([])
+    const [name, setName] = useState('')
+    const [editingId, setEditingId] = useState<string | null>(null)
+    const [loading, setLoading] = useState(true)
+    const [saving, setSaving] = useState(false)
+    const [error, setError] = useState('')
 
-  async function loadPlayers() {
-    setLoading(true)
-    setError('')
+    async function loadPlayers() {
+        setLoading(true)
+        setError('')
 
-    const { data, error } = await supabase
-      .from('players')
-      .select('*')
-      .order('name')
+        const { data, error } = await supabase
+            .from('players')
+            .select('*')
+            .order('name')
 
-    if (error) {
-      setError('No se pudieron cargar los jugadores.')
-    } else {
-      setPlayers(data ?? [])
+        if (error) {
+            setError('No se pudieron cargar los jugadores.')
+        } else {
+            setPlayers(data ?? [])
+        }
+
+        setLoading(false)
     }
 
-    setLoading(false)
-  }
+    useEffect(() => {
+        loadPlayers()
+    }, [])
 
-  useEffect(() => {
-    loadPlayers()
-  }, [])
+    const activePlayers = players.filter((player) => player.is_active)
+    const inactivePlayers = players.filter((player) => !player.is_active)
 
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault()
+    async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+        e.preventDefault()
 
-    const cleanName = name.trim()
-    if (!cleanName) return
+        const cleanName = name.trim()
+        if (!cleanName || saving) return
 
-    setSaving(true)
-    setError('')
+        const duplicate = players.find(
+            (player) =>
+                player.name.trim().toLocaleLowerCase() ===
+                    cleanName.toLocaleLowerCase() &&
+                player.id !== editingId
+        )
 
-    if (editingId) {
-      const { error } = await supabase
-        .from('players')
-        .update({ name: cleanName })
-        .eq('id', editingId)
+        if (duplicate) {
+            setError('Ya existe un jugador con ese nombre.')
+            return
+        }
 
-      if (error) setError('No se pudo actualizar el jugador.')
-    } else {
-      const { error } = await supabase
-        .from('players')
-        .insert({ name: cleanName })
+        setSaving(true)
+        setError('')
 
-      if (error) setError('No se pudo crear el jugador.')
+        if (editingId) {
+            const { error } = await supabase
+                .from('players')
+                .update({ name: cleanName })
+                .eq('id', editingId)
+
+            if (error) {
+                setError('No se pudo actualizar el jugador.')
+            } else {
+                setName('')
+                setEditingId(null)
+                await loadPlayers()
+            }
+        } else {
+            const { error } = await supabase
+                .from('players')
+                .insert({ name: cleanName })
+
+            if (error) {
+                setError('No se pudo crear el jugador.')
+            } else {
+                setName('')
+                await loadPlayers()
+            }
+        }
+
+        setSaving(false)
     }
 
-    setSaving(false)
-    setName('')
-    setEditingId(null)
-
-    await loadPlayers()
-  }
-
-  function handleEdit(player: Player) {
-    setName(player.name)
-    setEditingId(player.id)
-  }
-
-  async function toggleActive(player: Player) {
-    const { error } = await supabase
-      .from('players')
-      .update({ is_active: !player.is_active })
-      .eq('id', player.id)
-
-    if (error) {
-      setError('No se pudo cambiar el estado del jugador.')
-      return
+    function handleEdit(player: Player) {
+        setName(player.name)
+        setEditingId(player.id)
+        setError('')
+        window.scrollTo({ top: 0, behavior: 'smooth' })
     }
 
-    await loadPlayers()
-  }
+    async function toggleActive(player: Player) {
+        if (saving) return
 
-  function cancelEdit() {
-    setName('')
-    setEditingId(null)
-  }
+        setSaving(true)
+        setError('')
 
-  return (
-    <section>
-      <h1>Jugadores</h1>
+        const { error } = await supabase
+            .from('players')
+            .update({ is_active: !player.is_active })
+            .eq('id', player.id)
 
-      <form onSubmit={handleSubmit}>
-        <input
-          type="text"
-          placeholder="Nombre del jugador"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          required
-        />
+        if (error) {
+            setError('No se pudo cambiar el estado del jugador.')
+        } else {
+            await loadPlayers()
+        }
 
-        <button type="submit" disabled={saving}>
-          {saving
-            ? 'Guardando...'
-            : editingId
-              ? 'Guardar cambios'
-              : 'Agregar jugador'}
-        </button>
+        setSaving(false)
+    }
 
-        {editingId && (
-          <button type="button" onClick={cancelEdit}>
-            Cancelar
-          </button>
-        )}
-      </form>
+    function cancelEdit() {
+        setName('')
+        setEditingId(null)
+        setError('')
+    }
 
-      {error && <p>{error}</p>}
+    function renderPlayer(player: Player) {
+        return (
+            <article className="players-card" key={player.id}>
+                <div className="players-avatar">
+                    {player.name.trim().charAt(0).toLocaleUpperCase()}
+                </div>
 
-      {loading ? (
-        <p>Cargando jugadores...</p>
-      ) : players.length === 0 ? (
-        <p>Todavía no hay jugadores registrados.</p>
-      ) : (
-        <ul>
-          {players.map((player) => (
-            <li key={player.id}>
-              <span>
-                {player.name} {!player.is_active && '(Inactivo)'}
-              </span>
+                <span className="players-name">{player.name}</span>
 
-              <button onClick={() => handleEdit(player)}>
-                Editar
-              </button>
+                {isAnnotator && (
+                    <div className="players-actions">
+                        <button
+                            type="button"
+                            className="players-edit-button"
+                            onClick={() => handleEdit(player)}
+                            disabled={saving}
+                        >
+                            Editar
+                        </button>
 
-              <button onClick={() => toggleActive(player)}>
-                {player.is_active ? 'Desactivar' : 'Activar'}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
+                        <button
+                            type="button"
+                            className="players-toggle-button"
+                            onClick={() => toggleActive(player)}
+                            disabled={saving}
+                        >
+                            {player.is_active ? 'Desactivar' : 'Activar'}
+                        </button>
+                    </div>
+                )}
+            </article>
+        )
+    }
+
+    return (
+        <section className="players-page">
+            <div className="players-header">
+                <div>
+                    <span className="players-eyebrow">FULBITO</span>
+                    <h1>Jugadores</h1>
+                    <p>Los Players de siempre ⚽🏃‍♂️</p>
+                </div>
+
+                <div className="players-counter">
+                    <strong>{activePlayers.length}</strong>
+                    <span>ACTIVOS</span>
+                </div>
+            </div>
+            
+            {isAnnotator && (
+                <div className="players-form-card">
+                    <div className="players-form-heading">
+                        <h2>{editingId ? 'Editar jugador' : 'Agregar jugador'}</h2>
+                        <span>{editingId ? '✏️' : '+'}</span>
+                    </div>
+
+                    <form onSubmit={handleSubmit} className="players-form">
+                        <input
+                            type="text"
+                            placeholder="Nombre del jugador"
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                            maxLength={80}
+                            required
+                        />
+
+                        <button type="submit" disabled={saving || !name.trim()}>
+                            {saving
+                                ? 'Guardando...'
+                                : editingId
+                                    ? 'Guardar cambios'
+                                    : 'Agregar jugador'}
+                        </button>
+
+                        {editingId && (
+                            <button
+                                type="button"
+                                className="players-cancel-button"
+                                onClick={cancelEdit}
+                                disabled={saving}
+                            >
+                                Cancelar
+                            </button>
+                        )}
+                    </form>
+
+                    {error && <p className="players-error">{error}</p>}
+                </div>
+            )}
+
+            {loading ? (
+                <p className="players-message">Cargando jugadores...</p>
+            ) : (
+                <>
+                    <div className="players-section">
+                        <div className="players-section-heading">
+                            <h2>Plantel activo</h2>
+                            <span>{activePlayers.length}</span>
+                        </div>
+
+                        {activePlayers.length === 0 ? (
+                            <p className="players-message">
+                                Todavía no hay jugadores activos.
+                            </p>
+                        ) : (
+                            <div className="players-grid">
+                                {activePlayers.map(renderPlayer)}
+                            </div>
+                        )}
+                    </div>
+
+                    <details className="players-inactive-section">
+                        <summary>
+                            <span className="players-inactive-title">
+                                Los desaparecidos
+                            </span>
+                            <span className="players-inactive-count">
+                                {inactivePlayers.length}
+                            </span>
+                        </summary>
+
+                        {inactivePlayers.length === 0 ? (
+                            <p className="players-message">
+                                Por ahora no hay desaparecidos. ¡Milagro!
+                            </p>
+                        ) : (
+                            <div className="players-grid players-grid-inactive">
+                                {inactivePlayers.map(renderPlayer)}
+                            </div>
+                        )}
+                    </details>
+                </>
+            )}
+        </section>
+    )
 }
 
 export default Players
